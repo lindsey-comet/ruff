@@ -514,3 +514,21 @@ help: Remove `super()` parameters
 339 | 
 340 | # Mismatched middle segment: Wrong.Inner doesn't match Outer3.Inner
 341 | class Outer3:
+
+UP008 [*] Use `super()` instead of `super(__class__, self)`
+   --> UP008.py:360:22
+    |
+358 |         class Inner2:
+359 |             def __init__(self, foo):
+360 |                 super(Inner2, self).__init__(foo)  # Should NOT trigger UP008
+    |                      ^^^^^^^^^^^^^^
+    |
+help: Remove `super()` parameters
+357 |     class Middle:
+358 |         class Inner2:
+359 |             def __init__(self, foo):
+    -                 super(Inner2, self).__init__(foo)  # Should NOT trigger UP008
+360 +                 super().__init__(foo)  # Should NOT trigger UP008
+361 | 
+362 | 
+363 | # This should still trigger - full chain matches
