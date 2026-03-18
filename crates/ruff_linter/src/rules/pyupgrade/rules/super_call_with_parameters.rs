@@ -148,26 +148,55 @@ pub(crate) fn super_call_with_parameters(checker: &Checker, call: &ast::ExprCall
             // (like in `class Outer: class Inner(Inner):`), changing to `super()` would
             // change semantics, so we should not flag it.
             if *id != "__class__" {
-                // Look up the symbol to see if it resolves to a class definition
+                // Check if this is a self-referential class case: class Inner(Inner):
+                // where Inner in the base class refers to the class being defined.
+                // In this case, the name won't be found in the current scope because
+                // Python doesn't make the class name available within its own definition.
+                // See: https://github.com/astral-sh/ruff/issues/24001
+
+                // Get all current scope IDs (from innermost to outermost)
+                let scope_ids: Vec<_> = checker.semantic().current_scope_ids().collect();
+
+                // Check if the enclosing class itself has the same name as the first arg.
+                // If so, and there's no outer class with that name, it's a self-referential case.
+                let enclosing_class_name = parent_name.as_str();
+                if *id == enclosing_class_name {
+                    // Look for an outer class with the same name (skip the immediate enclosing class)
+                    let mut has_outer_class_with_same_name = false;
+                    for scope_id in scope_ids.iter().skip(2) {
+                        let current_scope = &checker.semantic().scopes[*scope_id];
+                        if let ScopeKind::Class(class_def) = &current_scope.kind {
+                            if class_def.name.as_str() == *id {
+                                has_outer_class_with_same_name = true;
+                                break;
+                            }
+                        }
+                    }
+
+                    // If there's no outer class with the same name, this is a self-referential
+                    // base class like `class Inner(Inner):` - don't flag it
+                    if !has_outer_class_with_same_name {
+                        return;
+                    }
+                }
+
+                // Also check if the symbol resolves to an outer class definition
                 if let Some(binding_id) = checker.semantic().lookup_symbol(id) {
                     let binding = checker.semantic().binding(binding_id);
                     if let ruff_python_semantic::BindingKind::ClassDefinition(binding_scope_id) =
                         binding.kind
                     {
-                        // Walk up from function scope through all class scopes to find
-                        // a class with the same name as the first argument
-                        let mut current_scope_id = checker.semantic().current_scope_ids().last();
-                        while let Some(scope_id) = current_scope_id {
-                            let current_scope = &checker.semantic().scopes[scope_id];
-                            if let ScopeKind::Class(class_def) = current_scope.kind {
-                                // If there's a class with the same name but different scope,
-                                // it means the name refers to that outer class, not the one being defined
-                                // So don't flag it (this is the #24001 fix)
-                                if class_def.name.as_str() == *id && scope_id != binding_scope_id {
+                        // Walk up from the enclosing class scope through all outer class scopes
+                        // to find a class with the same name as the first argument.
+                        // If there's a class with the same name but different scope,
+                        // it means the name refers to that outer class, not the one being defined.
+                        for scope_id in scope_ids.iter().skip(1) {
+                            let current_scope = &checker.semantic().scopes[*scope_id];
+                            if let ScopeKind::Class(class_def) = &current_scope.kind {
+                                if class_def.name.as_str() == *id && *scope_id != binding_scope_id {
                                     return;
                                 }
                             }
-                            current_scope_id = checker.semantic().parent_scope_id(scope_id);
                         }
                     }
                 }
